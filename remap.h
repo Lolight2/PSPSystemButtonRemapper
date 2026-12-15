@@ -1,0 +1,35 @@
+#ifndef SYSTEM_BUTTON_REMAPPER_H
+#define SYSTEM_BUTTON_REMAPPER_H
+
+#include <pspctrl.h>
+
+#define MAX_BINDINGS 16
+#define MAX_INI_BYTES 4096
+#define USER_OUTPUTS (PSP_CTRL_SELECT | PSP_CTRL_START)
+#define SYSTEM_OUTPUTS (PSP_CTRL_HOME | PSP_CTRL_NOTE | PSP_CTRL_SCREEN | \
+                        PSP_CTRL_VOLUP | PSP_CTRL_VOLDOWN | USER_OUTPUTS)
+
+typedef struct {
+    unsigned int keys, output;
+} Binding;
+
+typedef struct {
+    Binding bindings[MAX_BINDINGS];
+    unsigned int count, monitored;
+    int logging;
+    int model; /* 0 for all, otherwise a family returned by remap_family */
+} RemapConfig;
+
+typedef struct {
+    enum { WAIT_NEUTRAL, READY_FOR_CHORD, WAIT_FOR_BREAK } phase;
+    unsigned int cooldown, echo;
+} RemapState;
+
+int remap_family(int model);
+const char *remap_name(unsigned int bit);
+/* The caller provides length + 1 writable bytes. Invalid input clears config. */
+int remap_parse(RemapConfig *config, char *data, unsigned int length);
+unsigned int remap_step(const RemapConfig *config, RemapState *state,
+                        int valid, unsigned int buttons);
+
+#endif
