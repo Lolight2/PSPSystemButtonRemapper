@@ -8,14 +8,39 @@ Extract the plugin ZIP. It contains `SystemButtonRemapper.prx` and `SystemButton
 
 ## Choose your shortcuts
 
-Open `SystemButtonRemapper.ini` in a text editor. Remove the `#` from the shortcuts you want or add your own. For example, to control the volume with the D-pad, use these lines.
+Open `SystemButtonRemapper.ini` in a text editor. Remove the `#` from a shortcut to enable it, or add your own line. Use one, two or three different buttons on the left and one system button on the right. Names ignore capitalization.
+
+Put shared shortcuts under `[ALL]`. Each section runs only where your custom firmware loads the plugin. This example keeps L + R free in games and adds Start and Select to the brightness and music note buttons.
 
 ```ini
+[ALL]
 HOME + UP = VOLUP
 HOME + DOWN = VOLDOWN
+
+[VSH]
+L + R = SELECT
+
+[GAME]
+SCREEN = START
+NOTE = SELECT
+
+[POPS]
+SCREEN = START
+NOTE = SELECT
 ```
 
-Use two or three different buttons on the left and one system button on the right. Names ignore capitalization.
+| Section | Where the shortcuts work |
+| --- | --- |
+| `[ALL]` | Every enabled mode. Existing shortcuts before the first section also work here. |
+| `[VSH]` or `[XMB]` | Home menu |
+| `[GAME]` | PSP games and homebrew |
+| `[POPS]` | PS1 games |
+
+You can keep your old INI unchanged. For different actions on the same button, put one mapping in each mode you want. Shared shortcuts stay active alongside the mode's shortcuts. Keep `model` and `logging` at the top of the file. Each setting applies to every section.
+
+**The original buttons still work.** For example, `SCREEN = START` can also change the brightness. The music note button can still affect audio. Games and menus can respond to the buttons you press. A shortcut adds one short press and cannot silence a stuck button or reproduce a long press.
+
+### Button names
 
 | Buttons you can press | Names to use | Can also be sent |
 | --- | --- | --- |
@@ -29,7 +54,7 @@ Use two or three different buttons on the left and one system button on the righ
 
 Other examples include `L + R + TRIANGLE = SCREEN` and `START + SELECT = HOME`. On a PSP Street, `VOLUP + VOLDOWN = NOTE` can supply the missing music note button. ARK's mute shortcut uses the same volume buttons, so choose a different combination or turn off that shortcut in ARK.
 
-**The original buttons still work.** A game or menu may also respond to the buttons you press. Avoid combinations you already use. This plugin adds shortcuts. It cannot silence a stuck button or reproduce a long press.
+On ARK, `L + R = SELECT` can open the VSH menu even when another button is down. Keep it in `[VSH]` and use it on the idle home menu. Avoid pressing both triggers during USB transfers or in dialogs.
 
 ## Install
 
@@ -47,7 +72,7 @@ Add this line to `seplugins/PLUGINS.TXT` for the home menu.
 vsh, ms0:/seplugins/SystemButtonRemapper.prx, on
 ```
 
-Use `always` in place of `vsh` to include games and PS1 games, or choose individual modes in the plugin manager.
+For all four sections in the example, replace `vsh` with `always` on that same line. Alternatively, enable the modes you want in the plugin manager. A single INI works across all modes.
 
 ### PRO
 
@@ -77,8 +102,9 @@ One settings file is enough. If you need the plugin on both drives, keep the sam
 
 ## If a shortcut doesn't work
 
-- Check that the shortcut line has no `#` at the start. The plugin reads up to 16 shortcuts in a 4 KB plain text file. Save as UTF-8.
-- Keep the output button out of its own combination. Don't use duplicate combinations or put every button of one shortcut inside another. For example, choose either `L + R` or `L + R + UP`. Invalid settings disable the shortcuts until you fix the file and restart.
+- Check that the line has no `#` at the start and the plugin is enabled for that mode. Save the INI as UTF-8, up to 4 KB. Each mode can use up to 16 shortcuts including shared ones.
+- Use a different output from the buttons you press. Within a mode, each shortcut must be unique. For example, `L = START` and `L + R = SELECT` conflict, even if one is under `[ALL]`. You can put them in separate modes such as `[GAME]` and `[VSH]`.
+- An invalid section, conflict or other settings error anywhere in the file disables all shortcuts. Fix the file and restart.
 - Leave `model=all` for any PSP. To limit an entire file to one model on a shared card, choose `1000`, `2000`, `3000`, `go` or `street` instead of `all`.
 - A button that stays pressed can block shortcuts that use it, even when it’s the button you want to send. Other shortcuts still work.
 - New installs use `logging=2` to record problems only. For more detail, set `logging=1`, restart, wait a few seconds and try the shortcut. Look for `SystemButtonRemapper.log` next to the INI. Use `logging=0` to turn logging off. Restart after changing this setting.

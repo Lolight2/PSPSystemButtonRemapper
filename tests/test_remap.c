@@ -7,13 +7,18 @@ static RemapConfig cfg;
 static RemapState state;
 static char text[MAX_INI_BYTES + 2];
 
-static int parse(const char *s)
+static int parse_mode(const char *s, RemapMode mode)
 {
     size_t n = strlen(s);
     assert(n < sizeof(text));
     memcpy(text, s, n + 1);
     state = (RemapState){0};
-    return remap_parse(&cfg, text, n);
+    return remap_parse(&cfg, text, n, mode);
+}
+
+static int parse(const char *s)
+{
+    return parse_mode(s, REMAP_VSH);
 }
 
 static unsigned step(unsigned keys)
@@ -25,6 +30,72 @@ static void rejected(const char *s)
 {
     assert(!parse(s));
     assert(!cfg.count && !cfg.logging);
+}
+
+static void check_profiles(void)
+{
+    const unsigned lr = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
+    const unsigned screen = PSP_CTRL_SCREEN, note = PSP_CTRL_NOTE;
+    const unsigned sel = PSP_CTRL_SELECT, start = PSP_CTRL_START;
+    const char *profile =
+        "\xef\xbb\xbfmodel=2000\r\nhome + up = volup\r\n"
+        "[ vSh ] ; comment\r\n L + R = SELECT\r\n"
+        "[gAmE]\nSCREEN = START\nNOTE = SELECT\n"
+        "[pops]\nSCREEN = SELECT\nNOTE = START\n"
+        "[ALL] # returns to shared mappings\nPS+DOWN=VOLDOWN\nlogging=1";
+    for (RemapMode m = REMAP_VSH; m < REMAP_MODE_COUNT; ++m) {
+        assert(parse_mode(profile, m));
+        assert(cfg.model == remap_family(1) && cfg.logging == LOG_VERBOSE);
+        assert(cfg.count == (m == REMAP_VSH ? 3u : 4u));
+        assert(!step(0));
+        assert(step(PSP_CTRL_HOME | PSP_CTRL_UP) == PSP_CTRL_VOLUP);
+        for (int i = 0; i < 10; ++i) assert(!step(PSP_CTRL_HOME));
+        assert(step(PSP_CTRL_HOME | PSP_CTRL_DOWN) == PSP_CTRL_VOLDOWN);
+        for (int i = 0; i < 10; ++i) assert(!step(0));
+        assert(step(lr) == (m == REMAP_VSH ? sel : 0));
+        for (int i = 0; i < 10; ++i) assert(!step(0));
+        assert(step(screen) == (m == REMAP_GAME ? start : m == REMAP_POPS ? sel : 0));
+        for (int i = 0; i < 10; ++i) assert(!step(0));
+        assert(step(note) == (m == REMAP_GAME ? sel : m == REMAP_POPS ? start : 0));
+        assert(parse_mode("START+SELECT=HOME\n[ALL]\nVOLUP+VOLDOWN=NOTE",m));
+        assert(cfg.count == 2 && !step(0) && step(start|sel) == PSP_CTRL_HOME);
+        assert(parse_mode("[XMB]\nL+R=SELECT\n[VSH]\nSQUARE=NOTE",m));
+        assert(cfg.count == (m == REMAP_VSH ? 2u : 0u));
+        assert(parse_mode("[VSH]\nL=HOME\n[GAME]\nL+R=NOTE\n[POPS]\nL=SELECT",m));
+        assert(cfg.count == 1);
+        assert(parse_mode("[ALL]\n[VSH]\n[GAME]\n[POPS]",m) && !cfg.count);
+    }
+
+    /* A single key is edge-triggered and cannot cascade through a synthetic press. */
+    assert(parse("SCREEN=START\nSTART=SELECT\nNOTE=HOME"));
+    assert(!step(screen) && state.waiting == screen);
+    assert(!step(0) && step(screen) == start);
+    for (int i = 0; i < 24; ++i) assert(!step(screen | start));
+    assert(!step(start) && !step(0) && step(screen) == start);
+    for (int i = 0; i < 12; ++i) assert(!step(0));
+    assert(!step(screen | PSP_CTRL_HOLD) && !step(screen) && !step(0));
+    assert(!remap_step(&cfg, &state, 0, 0) && !step(screen));
+    assert(step(screen | note) == PSP_CTRL_HOME);
+    assert(parse("SCREEN=START\nNOTE=SELECT"));
+    assert(!step(0) && step(screen | note) == (start | sel));
+    assert(parse("UP=VOLUP") && !step(0) && step(PSP_CTRL_UP) == PSP_CTRL_VOLUP);
+
+    const char *invalid[] = {
+        "[VSH", "[]", "[ ]", "[UNKNOWN]\nL=START", "[ALL]x", "[ALL]]", "[GAME] L=HOME",
+        "[GAME]\nL=START\n[ALL]\nL+R=SELECT", "R=START\n[POPS]\nL+R=SELECT",
+        "[ALL]\nR+L=SELECT\n[XMB]\nL=START", "[VSH]\nR=HOME\n[XMB]\nRTRIGGER=NOTE",
+        "[POPS]\nR=HOME\n[POPS]\nR=NOTE", "[ALL]\nPS=HOME", "[ALL]\nL=L",
+        "NOTE=HOME\n[GAME]\nSCREEN=FOO", "model=go\n[VSH]\nmodel=go",
+        "[GAME]\nlogging=0\n[POPS]\nlogging=1", "[ALL]\n=SELECT"
+    };
+    for (size_t i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
+        for (RemapMode m = REMAP_VSH; m < REMAP_MODE_COUNT; ++m) {
+            assert(!parse_mode(invalid[i],m) && !cfg.count && !cfg.logging);
+        }
+    }
+    assert(!parse_mode("SCREEN=START",REMAP_MODE_COUNT) && !cfg.count);
+    assert(!parse_mode("SCREEN=START",(RemapMode)-1) && !cfg.count);
+    puts("Scoped singles, shared bindings, aliases, conflict rules and held/echo recovery passed");
 }
 
 static void check_isolation(void)
@@ -91,6 +162,7 @@ static void check_isolation(void)
 
 int main(void)
 {
+    check_profiles();
     check_isolation();
     unsigned home = PSP_CTRL_HOME, start = PSP_CTRL_START | PSP_CTRL_SELECT;
     unsigned vol = PSP_CTRL_VOLUP | PSP_CTRL_VOLDOWN;
@@ -136,7 +208,7 @@ int main(void)
     assert(step(PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SQUARE) == PSP_CTRL_SCREEN);
 
     static const char *bad[] = {
-        "UP=VOLUP", "UP+=NOTE", "+UP=NOTE", "HOME+PS=SCREEN", "R+R=NOTE",
+        "UP=UP", "UP+=NOTE", "+UP=NOTE", "HOME+PS=SCREEN", "R+R=NOTE",
         "UP+LEFT+L+R=NOTE", "L+R=R", "HOLD+L=HOME", "L+R=HOLD", "A+B=NOTE",
         "HOME+UP=HOME", "L+R=CROSS", "L+R=SCREEN+NOTE", "L+R=NOPE", "L++R=NOTE",
         "L+R=START\nR+L=NOTE", "L+R+UP=NOTE\nL+R=HOME", "L+R=NOTE\nUP+L+R=HOME",
@@ -147,10 +219,10 @@ int main(void)
     };
     for (size_t i = 0; i < sizeof(bad)/sizeof(*bad); ++i) rejected(bad[i]);
     char nul[] = "L+R=HOME\0+";
-    assert(!remap_parse(&cfg, nul, sizeof(nul)-1));
+    assert(!remap_parse(&cfg, nul, sizeof(nul)-1, REMAP_VSH));
     memset(text,' ',sizeof(text));
-    assert(!remap_parse(&cfg, text, MAX_INI_BYTES+1));
-    assert(remap_parse(&cfg, text, MAX_INI_BYTES));
+    assert(!remap_parse(&cfg, text, MAX_INI_BYTES+1, REMAP_VSH));
+    assert(remap_parse(&cfg, text, MAX_INI_BYTES, REMAP_VSH));
     const char *keys[] = {"UP","DOWN","LEFT","RIGHT","CIRCLE","CROSS","SQUARE",
         "TRIANGLE","L","R","SCREEN","VOLUP","VOLDOWN","START","SELECT","NOTE"};
     char buf[1024] = "";
@@ -160,6 +232,16 @@ int main(void)
         strcat(buf,line);
     }
     assert(parse(buf) && cfg.count == MAX_BINDINGS);
+    char scoped[2048];
+    int used = snprintf(scoped, sizeof(scoped), "[VSH]\n%s[GAME]\n%s[POPS]\n%s",buf,buf,buf);
+    assert(used > 0 && (size_t)used + 20 < sizeof(scoped));
+    for (RemapMode m = REMAP_VSH; m < REMAP_MODE_COUNT; ++m)
+        assert(parse_mode(scoped,m) && cfg.count == MAX_BINDINGS);
+    strcat(scoped, "L+UP=HOME\n");
+    rejected(scoped); /* over capacity in POPS, even when loading VSH */
+    scoped[used] = 0;
+    strcat(scoped, "[ALL]\nL+UP=HOME\n");
+    rejected(scoped);
     strcat(buf,"L+UP=HOME\n");
     rejected(buf);
     unsigned int random = 17;
@@ -169,7 +251,8 @@ int main(void)
             random = 1664525u*random+1013904223u;
             text[j] = (char)(random >> 24);
         }
-        if (!remap_parse(&cfg, text, length)) assert(!cfg.count && !cfg.logging);
+        if (!remap_parse(&cfg, text, length, (RemapMode)(i % REMAP_MODE_COUNT)))
+            assert(!cfg.count && !cfg.logging);
         assert(cfg.count <= MAX_BINDINGS);
     }
     puts("Host tests passed: held modifiers, legacy chords, echo, HOLD, read failure, aliases, conflicts, bounds, 5000 malformed-input probes");

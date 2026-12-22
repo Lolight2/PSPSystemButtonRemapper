@@ -197,10 +197,72 @@ class Run:
         self.log = self.files.get(root+LOG, b"")
 
 
+def check_profiles(stock):
+    # Exercise the shipped examples with one shared combination and three
+    # context-specific mappings. All storage and button samples are virtual.
+    example = stock.replace(b'logging=2', b'logging=1')
+    for action in (b'HOME + UP', b'L + R =', b'SCREEN =', b'NOTE ='):
+        example = example.replace(b'# ' + action, action)
+    modes = [
+        (0x100, "XMB", [VUP, 1]),
+        (0x200, "GAME", [VUP, 8, 1]),
+        (0x300, "POPS", [VUP, 8, 1]),
+    ]
+    samples = [0]
+    for pressed in (HOME | 0x10, 0x300, SCREEN, NOTE):
+        samples += [pressed]*15 + REST
+    for model in (0, 1, 2, 3, 4, 6, 8, 10):
+        root = EF if model == 4 else MS
+        for fw in (FW660, FW661):
+            for mode, name, expected in modes:
+                case = Run(model=model, fw=fw, mode=mode, root=root, loader=MS,
+                           files={root+INI:example}, samples=samples)
+                assert case.pulses == expected
+                assert case.log.splitlines()[0] == (NAME+" 2.0.0-rc5 "+name).encode()
+                assert set(case.io) == {root+INI, root+LOG}
+    print("Sample ALL, VSH-only L+R and GAME/POPS one-button mappings passed on 8 model IDs x 2 firmware values")
+
+    profile = (b"\xef\xbb\xbfmodel=2000\r\nlogging=1\r\n[ xmb ]\r\nL+R=SELECT\r\n"
+               b"[game]\nSCREEN=START\nNOTE=SELECT\n[pops]\nSCREEN=SELECT\nNOTE=START\n"
+               b"[all]\nUP+DOWN=HOME")
+    for fw in (FW660, FW661):
+        for mode, *_ in modes:
+            case = Run(model=1, fw=fw, mode=mode, files={MS+INI:profile},
+                       samples=samples+[0x50])
+            assert case.pulses == {0x100:[1, HOME],0x200:[8,1, HOME],0x300:[1,8, HOME]}[mode]
+        assert not Run(model=2,fw=fw,files={MS+INI:profile},samples=samples).lookup
+        for reset in (-1, HOLD):
+            sequence = [SCREEN]*15+[0]+[SCREEN]*16+[reset]+[SCREEN]*15+REST+[SCREEN]
+            case = Run(model=1,fw=fw,mode=0x200,files={MS+INI:profile},samples=sequence)
+            assert case.pulses == [8, 8]
+        case = Run(model=1, fw=fw, mode=0x200, files={MS+INI:profile},
+                   samples=[1]*380+[1|NOTE, 1, 1|SCREEN])
+        assert case.pulses == [8] and b"still held SELECT" in case.log
+        case = Run(model=1, fw=fw, mode=0x200, files={MS+INI:b"[GAME]\nNOTE=SELECT\nSELECT=START"},
+                   samples=[0,NOTE]+[1]*18+REST+[1])
+        assert case.pulses == [1,8]
+    for loader in (MS, EF):
+        # A Go internal profile with no matching scope is authoritative.
+        case = Run(model=4,loader=loader,root=EF,mode=0x200,
+                   files={EF+INI:b"logging=1\n[VSH]\nL+R=SELECT",MS+INI:DEBUG})
+        assert not case.lookup and not case.log and MS+INI not in case.io
+    for bad in (b"[GAME]\nNOTE=SELECT\n[ALL]\nNOTE+L=HOME", b"[POPS]\nNOTE=",
+                b"[VSH]\nL+R=HOME\n[XMB]\nR+L=NOTE", b"[GAME] extra", b"[GAMES]"):
+        case = Run(files={MS+INI:b"logging=1\nUP=VOLUP\n"+bad},samples=[0,16])
+        assert not case.lookup and not case.log
+    # The worst-case table still fits in the worker stack alongside a full INI.
+    keys = "UP DOWN LEFT RIGHT CIRCLE CROSS SQUARE TRIANGLE L R SCREEN VOLUP VOLDOWN START SELECT NOTE".split()
+    full = "".join(k+"=HOME\n" for k in keys)
+    three = "".join("["+name+"]\n"+full for _,name,_ in modes).encode()
+    case = Run(files={MS+INI:three.ljust(4096,b" ")},samples=[0,NOTE])
+    assert case.pulses == [HOME]
+    print("Mode reuse, Go precedence, 48 bindings, empty modes, conflicts, holds, release and echo passed")
+
+
 def check_stuck_buttons():
     profile = b"model=all\nVOLUP + L = SELECT\nVOLUP + R = START\n"
     verbose = b"logging=1\n" + profile
-    header = b"SystemButtonRemapper 2.0.0-rc4 XMB\r\n"
+    header = b"SystemButtonRemapper 2.0.0-rc5 XMB\r\n"
     selector, starter = VUP | 0x100, VUP | 0x200
     held, read = b"still held SELECT\r\n", b"controller read failed\r\n"
     sent = b"sent START\r\n"
@@ -270,13 +332,15 @@ def check_stuck_buttons():
 
 
 def check():
-    check_stuck_buttons()
     stock = Path(INI).read_bytes()
-    assert [line for line in stock.splitlines() if line and not line.startswith(b"#")] == [b"model=all", b"logging=2"]
+    assert [line for line in stock.splitlines() if line and not line.startswith(b"#")] == [
+        b"model=all", b"logging=2", b"[ALL]", b"[VSH]", b"[GAME]", b"[POPS]"]
+    check_profiles(stock)
+    check_stuck_buttons()
     # The longest valid PRX path must leave room for the INI and log too.
     prefix = MS + "x" * (255-len(MS)-1-len(PRX)) + "/"
     case = Run(root=prefix, loader=prefix, files={prefix+INI:DEBUG})
-    assert case.pulses == [HOME] and case.log.startswith((NAME+" 2.0.0-rc4 XMB").encode())
+    assert case.pulses == [HOME] and case.log.startswith((NAME+" 2.0.0-rc5 XMB").encode())
     assert set(case.files) == {prefix+INI, prefix+LOG}
     Run(loader=prefix[:-1]+"x/", reject=True)
     print("Module name, thread name and maximum PRX/INI/log paths passed")

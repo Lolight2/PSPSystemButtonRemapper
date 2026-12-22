@@ -52,10 +52,27 @@ static unsigned int button(char *text)
     return 0;
 }
 
-static int bind_chord(RemapConfig *config, char *left, char *right)
+/* Only the mode being loaded is kept. Validate the same limits and conflicts
+   for every mode, even when an [ALL] line follows mode-specific sections. */
+#define ALL_MODES ((1u << REMAP_MODE_COUNT) - 1u)
+
+static unsigned int section_modes(char *line)
+{
+    char *end = strchr(line, ']');
+    if (!end || end[1]) return 0;
+    *end = 0;
+    char *name = trim(line + 1);
+    if (!strcmp(name, "ALL")) return ALL_MODES;
+    if (!strcmp(name, "VSH") || !strcmp(name, "XMB")) return 1u << REMAP_VSH;
+    if (!strcmp(name, "GAME")) return 1u << REMAP_GAME;
+    if (!strcmp(name, "POPS")) return 1u << REMAP_POPS;
+    return 0;
+}
+
+static int parse_binding(Binding *binding, char *left, char *right)
 {
     unsigned int output = button(right), mask = 0, count = 0;
-    if (!(output & SYSTEM_OUTPUTS) || config->count >= MAX_BINDINGS) return 0;
+    if (!(output & SYSTEM_OUTPUTS)) return 0;
     for (;;) {
         char *plus = strchr(left, '+');
         if (plus) *plus = 0;
@@ -65,22 +82,31 @@ static int bind_chord(RemapConfig *config, char *left, char *right)
         if (!plus) break;
         left = plus + 1;
     }
-    if (count < 2) return 0;
-    for (unsigned int i = 0; i < config->count; ++i) {
-        /* A shorter shortcut would fire before a longer one could be completed. */
-        unsigned int old = config->bindings[i].keys;
-        if ((old & mask) == old || (old & mask) == mask) return 0;
-    }
-    config->bindings[config->count++] = (Binding){mask, output};
+    *binding = (Binding){mask, output};
     return 1;
 }
 
-int remap_parse(RemapConfig *config, char *data, unsigned int length)
+static int add_binding(RemapConfig *config, Binding binding)
 {
-    RemapConfig parsed = {.logging = LOG_FAILURES};
+    if (config->count >= MAX_BINDINGS) return 0;
+    for (unsigned int i = 0; i < config->count; ++i) {
+        /* A shorter shortcut would fire before a longer one could be completed. */
+        unsigned int old = config->bindings[i].keys, mask = binding.keys;
+        if ((old & mask) == old || (old & mask) == mask) return 0;
+    }
+    config->bindings[config->count++] = binding;
+    return 1;
+}
+
+int remap_parse(RemapConfig *config, char *data, unsigned int length, RemapMode mode)
+{
+    RemapConfig profiles[REMAP_MODE_COUNT] = {0};
+    unsigned int modes = ALL_MODES;
     int seen_logging = 0, seen_model = 0;
     memset(config, 0, sizeof(*config));
-    if (!data || length > MAX_INI_BYTES) return 0;
+    if (!data || length > MAX_INI_BYTES || (unsigned int)mode >= REMAP_MODE_COUNT) return 0;
+    RemapConfig *selected = &profiles[mode];
+    selected->logging = LOG_FAILURES;
     data[length] = 0;
     for (unsigned int i = 0; i < length; ++i) {
         if (!data[i]) return 0;
@@ -103,6 +129,11 @@ int remap_parse(RemapConfig *config, char *data, unsigned int length)
         }
         line = trim(line);
         if (!*line) continue;
+        if (*line == '[') {
+            modes = section_modes(line);
+            if (!modes) return 0;
+            continue;
+        }
         char *rhs = strchr(line, '=');
         if (!rhs) return 0;
         *rhs++ = 0;
@@ -110,16 +141,21 @@ int remap_parse(RemapConfig *config, char *data, unsigned int length)
         rhs = trim(rhs);
         if (!strcmp(line, "LOGGING")) {
             if (seen_logging++ || *rhs < '0' || *rhs > '2' || rhs[1]) return 0;
-            parsed.logging = *rhs - '0';
+            selected->logging = *rhs - '0';
         } else if (!strcmp(line, "MODEL")) {
             if (seen_model++) return 0;
             unsigned int i = 0;
             while (i < COUNT(families) && strcmp(rhs, families[i])) ++i;
             if (i == COUNT(families)) return 0;
-            parsed.model = (int)i;
-        } else if (!bind_chord(&parsed, line, rhs)) return 0;
+            selected->model = (int)i;
+        } else {
+            Binding binding;
+            if (!parse_binding(&binding, line, rhs)) return 0;
+            for (unsigned int i = 0; i < REMAP_MODE_COUNT; ++i)
+                if ((modes & (1u << i)) && !add_binding(&profiles[i], binding)) return 0;
+        }
     }
-    *config = parsed;
+    *config = *selected;
     return 1;
 }
 

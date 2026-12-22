@@ -14,7 +14,7 @@ PSP_MODULE_INFO(PLUGIN_NAME, PSP_MODULE_KERNEL | PSP_MODULE_SINGLE_LOAD |
 #define CONFIG_FILE PLUGIN_NAME ".ini"
 #define LOG_FILE PLUGIN_NAME ".log"
 #define DEFAULT_DIR "/seplugins/"
-#define VERSION "2.0.0-rc4"
+#define VERSION "2.0.0-rc5"
 enum {
     PULSE_FRAMES = 3,
     EMULATION_SLOT = 3,
@@ -35,7 +35,8 @@ typedef int (*PeekPad)(u32 port, ExtendedPad *sample, u8 count);
 typedef int (*EmulateButtons)(u8 slot, u32 user, u32 kernel, u32 frames);
 static SceUID worker = -1;
 static volatile int stopping;
-static int model, mode;
+static int model;
+static RemapMode mode;
 static unsigned int directory_length;
 static char path[256];
 
@@ -102,7 +103,7 @@ static int read_config(RemapConfig *config)
         length += rc;
     } while (length < sizeof(data));
     if (sceIoClose(fd) < 0 || rc != 0 || length != info.st_size) return 0;
-    if (!remap_parse(config, data, length)) return 0;
+    if (!remap_parse(config, data, length, mode)) return 0;
     strcpy(path + directory_length, LOG_FILE);
     return config->count && (!config->model || config->model == remap_family(model));
 }
@@ -183,7 +184,7 @@ static int poll_buttons(SceSize args, void *argp)
         return 0;
     }
     if (log.mode == LOG_VERBOSE) report(&log, PLUGIN_NAME " " VERSION,
-        mode == PSP_INIT_KEYCONFIG_VSH ? "XMB" : mode == PSP_INIT_KEYCONFIG_POPS ? "POPS" : "GAME");
+        mode == REMAP_VSH ? "XMB" : mode == REMAP_POPS ? "POPS" : "GAME");
     while (!stopping) {
         ExtendedPad sample;
         int valid = peek(0, &sample, 1) == 1;
@@ -214,10 +215,14 @@ int module_start(SceSize args, void *argp)
     if (worker >= 0) return 1;
     model = sceKernelGetModel();
     unsigned int fw = sceKernelDevkitVersion();
-    mode = sceKernelInitKeyConfig();
+    switch (sceKernelInitKeyConfig()) {
+    case PSP_INIT_KEYCONFIG_VSH:  mode = REMAP_VSH;  break;
+    case PSP_INIT_KEYCONFIG_GAME: mode = REMAP_GAME; break;
+    case PSP_INIT_KEYCONFIG_POPS: mode = REMAP_POPS; break;
+    default: return 1;
+    }
     if (remap_family(model) < 0 || (fw != 0x06060010 && fw != 0x06060110) ||
-        (mode != PSP_INIT_KEYCONFIG_VSH && mode != PSP_INIT_KEYCONFIG_GAME &&
-         mode != PSP_INIT_KEYCONFIG_POPS) || !remember_directory(args, argp)) return 1;
+        !remember_directory(args, argp)) return 1;
 
     stopping = 0;
     worker = sceKernelCreateThread(PLUGIN_NAME "Poll", poll_buttons, 0x28, 0x2400, 0, NULL);

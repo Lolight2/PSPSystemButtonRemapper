@@ -8,18 +8,30 @@ I used Codex, Claude and Mistral to help develop and document this plugin.
 
 Create shortcuts for PSP system buttons that are hard to reach, broken or missing.
 
-**Example:** You can hold HOME and tap Up or Down to change the volume, or use START + SELECT as a HOME button.
+You can hold HOME and tap Up or Down to change the volume. You can also use L + R for SELECT on the home menu and keep both triggers free in games.
 
-**The original buttons still work.** Games and menus can also respond to them, so choose combinations you don’t normally use. Each shortcut sends one short press.
+**The original buttons still work.** Each shortcut adds one short press. Using the brightness button for START can still change brightness.
 
 <p align="center"><a name="instructions"></a><img src="assets/instructions.png" width="800" alt="Instructions"></p>
 
-1. [Download PSP System Button Remapper 2.0 RC4](https://github.com/Lolight2/PSPSystemButtonRemapper/releases/download/v2.0.0-rc4/PSP-System-Button-Remapper-2.0.0-rc4.zip) and unzip it. **Updating?** Replace only `SystemButtonRemapper.prx`, keep your settings and restart.
-2. Open `seplugins/SystemButtonRemapper.ini` in a text editor. **All shortcuts are off by default.** Remove the `#` from the lines you want and save the file. For volume control, the two lines should look like this.
+1. [Download PSP System Button Remapper 2.0 RC5](https://github.com/Lolight2/PSPSystemButtonRemapper/releases/download/v2.0.0-rc5/PSP-System-Button-Remapper-2.0.0-rc5.zip) and unzip it. **Updating?** Replace only `SystemButtonRemapper.prx`, keep your settings and restart.
+2. Open `seplugins/SystemButtonRemapper.ini` in a text editor. **All shortcuts are off by default.** Remove the `#` from the lines you want or add your own. For example, this setup shares volume shortcuts across modes and gives PSP and PS1 games new ways to press START and SELECT.
 
    ```ini
+   [ALL]
    HOME + UP = VOLUP
    HOME + DOWN = VOLDOWN
+
+   [VSH]
+   L + R = SELECT
+
+   [GAME]
+   SCREEN = START
+   NOTE = SELECT
+
+   [POPS]
+   SCREEN = START
+   NOTE = SELECT
    ```
 
 3. Copy `SystemButtonRemapper.prx` and your edited `SystemButtonRemapper.ini` into `seplugins` on your Memory Stick or PSP Go internal storage.
@@ -30,7 +42,7 @@ Create shortcuts for PSP system buttons that are hard to reach, broken or missin
 
 <p align="center"><img src="assets/compatibility.png" width="800" alt="Compatibility"></p>
 
-Designed for **PSP-1000, 2000, 3000, Go and Street** running 6.60 or 6.61 custom firmware. Earlier versions were tested on PSP Street and PSP-3000. RC4 has been tested in simulation only.
+Designed for **PSP-1000, 2000, 3000, Go and Street** running 6.60 or 6.61 custom firmware. Earlier versions were tested on PSP Street and PSP-3000. RC5 has been tested in simulation only.
 
 On PSP Street, you can assign a shortcut to the missing music note button (`NOTE`). If you use ARK’s mute shortcut, avoid assigning both volume buttons together.
 
@@ -41,7 +53,7 @@ Released under the [MIT License](LICENSE).
 <details>
 <summary align="center"><img src="assets/technical-details.png" width="800" alt="Technical Details"></summary>
 
-The [settings file](SystemButtonRemapper.ini) accepts up to 16 shortcuts. Combine two or three different buttons to send one system button press. Restart after editing the file. HOLD blocks shortcuts until you unlock the PSP and release the buttons.
+Use one, two or three input buttons in the [settings file](SystemButtonRemapper.ini). Each mode allows up to 16 shortcuts, including shared ones. Shortcuts before the first section work like `[ALL]`. The home menu also accepts the section name `[XMB]`. Restart after editing the file. HOLD blocks shortcuts until you unlock the PSP and release the buttons.
 
 A stuck button can still affect games and menus. Shortcuts that use it wait for it to be released. Other shortcuts keep working. On PSP Go, both plugin copies prefer the internal settings file. New installs log problems only.
 
