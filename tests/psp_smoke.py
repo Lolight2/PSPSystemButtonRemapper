@@ -124,6 +124,8 @@ class Run:
                 return -5 if error == "close" and a == 3 else 0
             if name == "sceIoWrite":
                 assert a == 4
+                if error == "short_write":
+                    c -= 1
                 self.files[root+LOG] = self.files.get(root+LOG, b"")+bytes(cpu.mem_read(b, c))
                 assert len(self.files[root+LOG]) <= 8192
                 return c
@@ -195,12 +197,86 @@ class Run:
         self.log = self.files.get(root+LOG, b"")
 
 
+def check_stuck_buttons():
+    profile = b"model=all\nVOLUP + L = SELECT\nVOLUP + R = START\n"
+    verbose = b"logging=1\n" + profile
+    header = b"SystemButtonRemapper 2.0.0-rc4 XMB\r\n"
+    selector, starter = VUP | 0x100, VUP | 0x200
+    held, read = b"still held SELECT\r\n", b"controller read failed\r\n"
+    sent = b"sent START\r\n"
+    seq = [1]*380 + [selector|1, 1, starter|1] + [1]*15
+    for fw in (FW660, FW661):
+        def replay(data, samples, **kwargs):
+            return Run(model=1, fw=fw, files={MS+INI:data}, samples=samples, **kwargs)
+
+        # A dead SELECT reads as released. A held SELECT blocks only SELECT.
+        case = replay(verbose, [0, selector] + REST + [starter])
+        assert case.pulses == [1, 8] and case.log == header+b"sent SELECT\r\n"+sent
+        case = replay(verbose, seq + [starter|1] + REST + [selector])
+        assert case.pulses == [8, 8, 1] and case.log == header+held+sent*2+b"sent SELECT\r\n"
+        case = replay(verbose, [8]*380 + [starter|8, 8, selector|8])
+        assert case.pulses == [1] and case.log == header+b"still held START\r\nsent SELECT\r\n"
+        case = replay(verbose, [VUP]*380 + [selector, VUP, starter])
+        assert not case.pulses and case.log == header+b"still held VOLUP\r\n"
+        # Losing a sample or unlocking with a held input needs a fresh release.
+        for interruption in (-1, HOLD):
+            case = replay(verbose, [0, selector, interruption] + [selector]*16 +
+                          [0x100, starter|0x100] + REST + [selector])
+            assert case.pulses == [1, 8, 1]
+            assert case.log.count(read) == (interruption == -1)
+        assert not replay(verbose, [0, 0x100, 0, 0x200]).pulses
+        assert replay(verbose, [0, selector|starter] + [selector]*20 + [0, starter]).pulses == [8]
+        assert replay(b"L+R=NOTE", [0x100, 0x200, 0x300, 0, 0x300]).pulses == [NOTE]
+        assert replay(BASIC+b"L+R=NOTE", [0, 0x309]).pulses == [HOME|NOTE]
+        assert replay(b"L+R+SQUARE=SCREEN", [0, 0x300, 0x8300]).pulses == [SCREEN]
+    print("2000 on both firmware versions: held SELECT, START and VOLUP, release, shared inputs and recovery passed")
+    # Faults are bounded. A quiet run does not even open the log.
+    for mode in (b"", b"logging=2\n", b"logging=0\n"):
+        cfg = mode + profile
+        case = Run(files={MS+INI:cfg}, samples=[0]+[VUP]*400+[selector])
+        assert case.pulses == [1] and MS+LOG not in case.io
+        case = Run(files={MS+INI:cfg}, samples=seq + [-1]*40 + seq)
+        assert case.pulses == [8, 8]
+        if mode == b"logging=0\n":
+            assert MS+LOG not in case.io and not case.log
+        else:
+            assert case.log == held + read
+    for reset in (0, HOLD, -1):
+        case = Run(files={MS+INI:verbose}, samples=[1]*200+[reset]+[1]*200)
+        assert case.log == header + (read if reset < 0 else b"")
+    case = Run(files={MS+INI:profile}, samples=[1]*374)
+    assert not case.log
+    case = Run(files={MS+INI:profile}, samples=[1]*375)
+    assert case.log == held
+    for mode in (b"", b"logging=1\n"):
+        case = Run(files={MS+INI:mode+profile}, samples=([0, starter]+REST)*22, error="pulse")
+        assert case.pulses == [8]*22 and case.log == (header if mode else b"")+b"failed START\r\n"
+    assert Run(error="missing").log == b"disabled controller unavailable\r\n"
+    assert not Run(files={MS+INI:b"logging=0\n"+profile},error="pulse",samples=seq).log
+    case = Run(files={MS+INI:profile}, samples=[selector|starter|9]*380 + [-1]*20)
+    assert len(set(case.log.splitlines())) == len(case.log.splitlines()) == 4
+    for extra in (0, 1):
+        before = b"x"*(8192-len(held)+extra)
+        case = Run(files={MS+INI:profile,MS+LOG:before},samples=seq)
+        assert case.pulses == [8] and case.log == (before if extra else before+held)
+    for error in ("write","short_write"):
+        case = Run(files={MS+INI:verbose}, samples=seq, error=error)
+        assert case.pulses == [8] and case.io.count(MS+LOG) == 2
+    for loader in (MS, EF):
+        for root, other in ((MS, {}), (EF, {MS+INI:verbose})):
+            case = Run(model=4, root=root, loader=loader, files={root+INI:profile, **other}, samples=seq)
+            assert case.log == held and case.pulses == [8] and set(case.files) == {root+INI,root+LOG,*other}
+    print("Quiet defaults, logging off, detailed diagnostics, duplicate suppression, storage errors, caps and Go routing passed")
+
+
 def check():
+    check_stuck_buttons()
     stock = Path(INI).read_bytes()
+    assert [line for line in stock.splitlines() if line and not line.startswith(b"#")] == [b"model=all", b"logging=2"]
     # The longest valid PRX path must leave room for the INI and log too.
     prefix = MS + "x" * (255-len(MS)-1-len(PRX)) + "/"
     case = Run(root=prefix, loader=prefix, files={prefix+INI:DEBUG})
-    assert case.pulses == [HOME] and case.log.startswith((NAME+" 2.0.0-rc3 XMB").encode())
+    assert case.pulses == [HOME] and case.log.startswith((NAME+" 2.0.0-rc4 XMB").encode())
     assert set(case.files) == {prefix+INI, prefix+LOG}
     Run(loader=prefix[:-1]+"x/", reject=True)
     print("Module name, thread name and maximum PRX/INI/log paths passed")

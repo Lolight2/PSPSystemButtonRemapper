@@ -72,13 +72,12 @@ static int bind_chord(RemapConfig *config, char *left, char *right)
         if ((old & mask) == old || (old & mask) == mask) return 0;
     }
     config->bindings[config->count++] = (Binding){mask, output};
-    config->monitored |= mask | output;
     return 1;
 }
 
 int remap_parse(RemapConfig *config, char *data, unsigned int length)
 {
-    RemapConfig parsed = {0};
+    RemapConfig parsed = {.logging = LOG_FAILURES};
     int seen_logging = 0, seen_model = 0;
     memset(config, 0, sizeof(*config));
     if (!data || length > MAX_INI_BYTES) return 0;
@@ -110,8 +109,8 @@ int remap_parse(RemapConfig *config, char *data, unsigned int length)
         line = trim(line);
         rhs = trim(rhs);
         if (!strcmp(line, "LOGGING")) {
-            if (seen_logging++ || (strcmp(rhs, "0") && strcmp(rhs, "1"))) return 0;
-            parsed.logging = *rhs == '1';
+            if (seen_logging++ || *rhs < '0' || *rhs > '2' || rhs[1]) return 0;
+            parsed.logging = *rhs - '0';
         } else if (!strcmp(line, "MODEL")) {
             if (seen_model++) return 0;
             unsigned int i = 0;
@@ -127,37 +126,58 @@ int remap_parse(RemapConfig *config, char *data, unsigned int length)
 unsigned int remap_step(const RemapConfig *config, RemapState *state,
                         int valid, unsigned int held)
 {
+    state->waiting = 0;
     if (!valid || (held & PSP_CTRL_HOLD)) {
-        state->phase = WAIT_NEUTRAL;
+        state->armed = state->latched = 0;
         return 0;
     }
-    /* Watch for releases even during the pulse, but never feed its echoed
-       buttons into another shortcut. Wait for the echo to disappear. */
-    int busy = state->cooldown || (held & state->echo);
-    if (state->cooldown) --state->cooldown;
-    if (!busy) state->echo = 0;
-    if (state->phase == WAIT_NEUTRAL) {
-        if (!busy && !(held & config->monitored)) state->phase = READY_FOR_CHORD;
-        return 0;
-    }
-    held &= ~state->echo;
-    unsigned int keys = 0, outputs = 0;
+    /* The driver has one pulse slot. Once it is free, mask any lingering
+       echoes individually so a held output cannot block other shortcuts. */
+    int busy = state->cooldown != 0;
+    if (busy) --state->cooldown;
+    else state->echo &= held;
+    unsigned int physical = held & ~state->echo;
+    unsigned int matches = 0, keys = 0, overlaps = 0;
     for (unsigned int i = 0; i < config->count; ++i) {
         const Binding *b = &config->bindings[i];
-        if ((held & b->keys) != b->keys) continue;
-        if (busy || state->phase == WAIT_FOR_BREAK) return 0;
-        if ((held & b->output) || (keys & b->keys)) {
-            state->phase = WAIT_NEUTRAL;
-            return 0;
+        unsigned int flag = 1u << i;
+        if (!(state->armed & flag)) {
+            unsigned int down = held & (b->keys | b->output);
+            if (!busy && !down) state->armed |= flag;
+            state->waiting |= down;
+            continue;
         }
+        if ((physical & b->keys) != b->keys) continue;
+        if ((held & b->output) && !((state->echo & b->output) &&
+                                    (busy || (state->latched & flag)))) {
+            state->armed &= ~flag;
+            state->waiting |= b->output;
+            continue;
+        }
+        matches |= flag;
+        overlaps |= keys & b->keys;
         keys |= b->keys;
-        outputs |= b->output;
     }
-    /* No complete combination left: a modifier can stay down between taps. */
-    state->phase = outputs ? WAIT_FOR_BREAK : READY_FOR_CHORD;
+    /* Observe breaks even during a pulse. A modifier may stay down between
+       taps. Cancel both sides of any overlap, independent of INI order. */
+    state->latched &= matches;
+    if (!matches) return 0;
+    unsigned int outputs = 0;
+    for (unsigned int i = 0; i < config->count; ++i) {
+        unsigned int flag = 1u << i;
+        if (!(matches & flag)) continue;
+        const Binding *b = &config->bindings[i];
+        if (overlaps & b->keys) {
+            state->armed &= ~flag;
+            state->latched &= ~flag;
+        } else if (!busy && !(state->latched & flag)) {
+            outputs |= b->output;
+            state->latched |= flag;
+        }
+    }
     if (outputs) {
         state->cooldown = 8;
-        state->echo = outputs;
+        state->echo |= outputs;
     }
     return outputs;
 }

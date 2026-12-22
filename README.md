@@ -14,7 +14,7 @@ Create shortcuts for PSP system buttons that are hard to reach, broken or missin
 
 <p align="center"><a name="instructions"></a><img src="assets/instructions.png" width="800" alt="Instructions"></p>
 
-1. [Download PSP System Button Remapper 2.0 RC3](https://github.com/Lolight2/PSPSystemButtonRemapper/releases/download/v2.0.0-rc3/PSP-System-Button-Remapper-2.0.0-rc3.zip) and unzip it.
+1. [Download PSP System Button Remapper 2.0 RC4](https://github.com/Lolight2/PSPSystemButtonRemapper/releases/download/v2.0.0-rc4/PSP-System-Button-Remapper-2.0.0-rc4.zip) and unzip it. **Updating?** Replace only `SystemButtonRemapper.prx`, keep your settings and restart.
 2. Open `seplugins/SystemButtonRemapper.ini` in a text editor. **All shortcuts are off by default.** Remove the `#` from the lines you want and save the file. For volume control, the two lines should look like this.
 
    ```ini
@@ -30,7 +30,7 @@ Create shortcuts for PSP system buttons that are hard to reach, broken or missin
 
 <p align="center"><img src="assets/compatibility.png" width="800" alt="Compatibility"></p>
 
-Designed for **PSP-1000, 2000, 3000, Go and Street** running 6.60 or 6.61 custom firmware. Earlier versions were tested on PSP Street and PSP-3000. RC3 still needs hardware testing.
+Designed for **PSP-1000, 2000, 3000, Go and Street** running 6.60 or 6.61 custom firmware. Earlier versions were tested on PSP Street and PSP-3000. RC4 has been tested in simulation only.
 
 On PSP Street, you can assign a shortcut to the missing music note button (`NOTE`). If you use ARK’s mute shortcut, avoid assigning both volume buttons together.
 
@@ -43,7 +43,7 @@ Released under the [MIT License](LICENSE).
 
 The [settings file](SystemButtonRemapper.ini) accepts up to 16 shortcuts. Combine two or three different buttons to send one system button press. Restart after editing the file. HOLD blocks shortcuts until you unlock the PSP and release the buttons.
 
-The plugin cannot suppress a stuck button or simulate a long press. On PSP Go, both plugin copies prefer the internal settings file. Logging is off by default.
+A stuck button can still affect games and menus. Shortcuts that use it wait for it to be released. Other shortcuts keep working. On PSP Go, both plugin copies prefer the internal settings file. New installs log problems only.
 
 [Settings, troubleshooting and removal](GUIDE.md) · [Build and test from source](BUILD.md)
 

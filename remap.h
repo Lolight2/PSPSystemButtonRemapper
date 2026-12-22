@@ -5,6 +5,7 @@
 
 #define MAX_BINDINGS 16
 #define MAX_INI_BYTES 4096
+enum { LOG_OFF, LOG_VERBOSE, LOG_FAILURES };
 #define USER_OUTPUTS (PSP_CTRL_SELECT | PSP_CTRL_START)
 #define SYSTEM_OUTPUTS (PSP_CTRL_HOME | PSP_CTRL_NOTE | PSP_CTRL_SCREEN | \
                         PSP_CTRL_VOLUP | PSP_CTRL_VOLDOWN | USER_OUTPUTS)
@@ -15,14 +16,14 @@ typedef struct {
 
 typedef struct {
     Binding bindings[MAX_BINDINGS];
-    unsigned int count, monitored;
+    unsigned int count;
     int logging;
     int model; /* 0 for all, otherwise a family returned by remap_family */
 } RemapConfig;
 
 typedef struct {
-    enum { WAIT_NEUTRAL, READY_FOR_CHORD, WAIT_FOR_BREAK } phase;
-    unsigned int cooldown, echo;
+    unsigned int armed, latched; /* One bit per shortcut. */
+    unsigned int cooldown, echo, waiting; /* Echo and waiting use button bits. */
 } RemapState;
 
 int remap_family(int model);

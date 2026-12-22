@@ -14,12 +14,14 @@ PSP_MODULE_INFO(PLUGIN_NAME, PSP_MODULE_KERNEL | PSP_MODULE_SINGLE_LOAD |
 #define CONFIG_FILE PLUGIN_NAME ".ini"
 #define LOG_FILE PLUGIN_NAME ".log"
 #define DEFAULT_DIR "/seplugins/"
-#define VERSION "2.0.0-rc3"
+#define VERSION "2.0.0-rc4"
 enum {
     PULSE_FRAMES = 3,
     EMULATION_SLOT = 3,
     POLL_US = 8000,
-    LOG_LIMIT = 8192
+    LOG_LIMIT = 8192,
+    HOLD_REPORT_POLLS = 3000000 / POLL_US,
+    FAILURE_LOG_LIMIT = 4
 };
 
 typedef struct {
@@ -105,7 +107,7 @@ static int read_config(RemapConfig *config)
     return config->count && (!config->model || config->model == remap_family(model));
 }
 
-/* Only startup and requested actions are logged. Never record raw button samples. */
+/* Never record raw samples. Stop writing on the first storage error. */
 static int append_event(const char *event, const char *detail)
 {
     char line[80];
@@ -126,6 +128,42 @@ static int append_event(const char *event, const char *detail)
     return sceIoClose(fd) >= 0 && rc == (int)n;
 }
 
+typedef struct {
+    int mode, read_error;
+    unsigned int lines, reported, failed, previous;
+    unsigned short ticks[32];
+} Diagnostics;
+
+static void report(Diagnostics *log, const char *event, const char *detail)
+{
+    if (!log->mode) return;
+    if (!append_event(event, detail) ||
+        (log->mode == LOG_FAILURES && ++log->lines >= FAILURE_LOG_LIMIT))
+        log->mode = LOG_OFF;
+}
+
+static void check_input(Diagnostics *log, int valid, unsigned int waiting)
+{
+    if (!valid && !log->read_error) {
+        log->read_error = 1;
+        report(log, "controller read", "failed");
+    }
+    /* A button must continuously prevent arming for about three seconds.
+       An ordinary held modifier on a working shortcut is never reported. */
+    waiting &= ~log->reported;
+    unsigned int changed = waiting | log->previous;
+    log->previous = waiting;
+    for (unsigned int i = 0; changed && log->mode; ++i, changed >>= 1) {
+        if (!(changed & 1u)) continue;
+        unsigned int bit = 1u << i;
+        if (!(waiting & bit)) log->ticks[i] = 0;
+        else if (++log->ticks[i] == HOLD_REPORT_POLLS) {
+            log->reported |= bit;
+            report(log, "still held", remap_name(bit));
+        }
+    }
+}
+
 static int poll_buttons(SceSize args, void *argp)
 {
     (void)args;
@@ -139,12 +177,12 @@ static int poll_buttons(SceSize args, void *argp)
     /* Avoid the normal controller read used by CFW hotkeys. */
     PeekPad peek = (void *)sctrlHENFindFunction("sceController_Service", "sceCtrl_driver", 0xD4692E77);
     EmulateButtons pulse = (void *)sctrlHENFindFunction("sceController_Service", "sceCtrl_driver", 0x5130DAE3);
-    int logging = config.logging;
+    Diagnostics log = {.mode = config.logging};
     if (!peek || !pulse || (void *)peek == (void *)pulse) {
-        if (logging) append_event("disabled", "controller unavailable");
+        report(&log, "disabled", "controller unavailable");
         return 0;
     }
-    if (logging) logging = append_event(PLUGIN_NAME " " VERSION,
+    if (log.mode == LOG_VERBOSE) report(&log, PLUGIN_NAME " " VERSION,
         mode == PSP_INIT_KEYCONFIG_VSH ? "XMB" : mode == PSP_INIT_KEYCONFIG_POPS ? "POPS" : "GAME");
     while (!stopping) {
         ExtendedPad sample;
@@ -156,12 +194,16 @@ static int poll_buttons(SceSize args, void *argp)
             unsigned int intr = sceKernelCpuSuspendIntr();
             int rc = pulse(EMULATION_SLOT, output & USER_OUTPUTS, output, PULSE_FRAMES);
             sceKernelCpuResumeIntr(intr);
-            while (logging && output) {
+            if (rc < 0) output &= ~log.failed;
+            else if (log.mode != LOG_VERBOSE) output = 0;
+            while (log.mode && output) {
                 unsigned int bit = output & (0u - output);
-                logging = append_event(rc < 0 ? "failed" : "sent", remap_name(bit));
+                if (rc < 0) log.failed |= bit;
+                report(&log, rc < 0 ? "failed" : "sent", remap_name(bit));
                 output &= ~bit;
             }
         }
+        if (log.mode && !stopping) check_input(&log, valid, state.waiting);
         sceKernelDelayThread(POLL_US);
     }
     return 0; /* The controller expires the pulse even after module exit. */

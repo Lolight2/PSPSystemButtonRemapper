@@ -27,8 +27,71 @@ static void rejected(const char *s)
     assert(!cfg.count && !cfg.logging);
 }
 
+static void check_isolation(void)
+{
+    unsigned sel = PSP_CTRL_SELECT, start = PSP_CTRL_START;
+    unsigned l = PSP_CTRL_LTRIGGER, r = PSP_CTRL_RTRIGGER;
+    unsigned vol = PSP_CTRL_VOLUP, screen = PSP_CTRL_SCREEN;
+    unsigned hot = vol | l, other = vol | r;
+    const char *profile = "VOLUP+L=SELECT\nVOLUP+R=START\nUP+DOWN=SCREEN";
+    assert(parse(profile) && cfg.logging == LOG_FAILURES);
+    assert(parse("logging=2\nL+R=HOME") && cfg.logging == LOG_FAILURES);
+    assert(parse(profile));
+    /* A held output must never fire, even on a fresh chord. A shared
+       modifier still works with a different trigger. */
+    assert(!step(sel) && state.waiting == sel);
+    assert(!step(sel | hot) && !step(sel | vol));
+    assert(step(sel | other) == start);
+    for (int i = 0; i < 50; i++) assert(!step(sel | other));
+    assert(!step(sel | vol) && step(sel | other) == start);
+    for (int i = 0; i < 10; i++) assert(!step(hot));
+    assert(!step(0) && step(hot) == sel);
+    /* A held input at boot, after HOLD or after losing a sample also
+       disables only the shortcuts needing that input. */
+    for (int reset = 0; reset < 3; reset++) {
+        assert(parse(profile));
+        if (reset) {
+            assert(!step(0));
+            assert(!remap_step(&cfg, &state, reset == 1, PSP_CTRL_HOLD));
+        }
+        assert(!step(l) && !step(hot));
+        assert(!step(l) && step(l | other) == start);
+        for (int i = 0; i < 12; i++) assert(!step(l | other));
+        assert(!step(0) && step(hot) == sel);
+    }
+    /* Overlaps cancel in either order. The disjoint third action survives. */
+    for (int reverse = 0; reverse < 2; reverse++) {
+        assert(parse(reverse ? "VOLUP+R=START\nVOLUP+L=SELECT\nUP+DOWN=SCREEN" : profile));
+        assert(!step(0));
+        assert(step(hot | other | PSP_CTRL_UP | PSP_CTRL_DOWN) == screen);
+        for (int i = 0; i < 14; i++) assert(!step(hot));
+        assert(!step(0) && step(hot) == sel);
+    }
+    /* A stuck echo may neither chain into another combination nor block
+       independent taps. Keep masking it across subsequent pulses. */
+    assert(parse("VOLUP+L=SELECT\nSELECT+R=NOTE\nUP+DOWN=SCREEN"));
+    assert(!step(0) && step(hot) == sel);
+    for (int pass = 0; pass < 3; pass++) {
+        for (int i = 0; i < 16; i++) assert(!step(sel | r));
+        assert(step(sel | r | PSP_CTRL_UP | PSP_CTRL_DOWN) == screen);
+    }
+    for (int i = 0; i < 10; i++) assert(!step(0));
+    assert(step(sel | r) == PSP_CTRL_NOTE);
+    /* A second shortcut can be used while the first is held without
+       retriggering the first, even if its output also stays down. */
+    assert(parse(profile) && !step(0) && step(hot) == sel);
+    for (int i = 0; i < 12; i++) assert(!step(hot | sel));
+    assert(step(hot | sel | PSP_CTRL_UP | PSP_CTRL_DOWN) == screen);
+    for (int i = 0; i < 30; i++) assert(!step(hot | sel));
+    /* A target that becomes held after startup must not be sent over. */
+    assert(parse(profile) && !step(0) && !step(sel | hot));
+    assert(!step(hot) && !step(sel) && step(sel | other) == start);
+    puts("Isolated inputs, outputs, recovery, conflicts and lingering echoes passed");
+}
+
 int main(void)
 {
+    check_isolation();
     unsigned home = PSP_CTRL_HOME, start = PSP_CTRL_START | PSP_CTRL_SELECT;
     unsigned vol = PSP_CTRL_VOLUP | PSP_CTRL_VOLDOWN;
     assert(parse("# nothing here\r\nlogging = 0\r\n") && !cfg.count && !cfg.logging);
@@ -77,7 +140,8 @@ int main(void)
         "UP+LEFT+L+R=NOTE", "L+R=R", "HOLD+L=HOME", "L+R=HOLD", "A+B=NOTE",
         "HOME+UP=HOME", "L+R=CROSS", "L+R=SCREEN+NOTE", "L+R=NOPE", "L++R=NOTE",
         "L+R=START\nR+L=NOTE", "L+R+UP=NOTE\nL+R=HOME", "L+R=NOTE\nUP+L+R=HOME",
-        "L+R=NOTE\nlogging=1\nbad", "logging=2", "logging=1\nlogging=0",
+        "L+R=NOTE\nlogging=1\nbad", "logging=3", "logging=1\nlogging=0",
+        "logging=", "logging=02", "logging=20", "logging=2\nlogging=2",
         "model=1000\nmodel=1000", "model=1100", "model=", "logging=1\rL+R=HOME",
         "L+R=HOME\nSCREEN+UP=NOTE\npartial", "L+R==HOME", "logging=-1"
     };

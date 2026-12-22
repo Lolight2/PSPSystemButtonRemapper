@@ -1,6 +1,8 @@
 # PSP System Button Remapper
 
-Use a shortcut when a PSP system button is hard to reach or no longer responds. For example, hold HOME and tap Up to raise the volume. Each shortcut sends one short press. **All shortcuts and logging are off by default.**
+Use a shortcut when a PSP system button is hard to reach or no longer responds. For example, hold HOME and tap Up to raise the volume. Each shortcut sends one short press. **All shortcuts are off by default.**
+
+**Updating?** Replace only `SystemButtonRemapper.prx` and restart. Keep your existing INI to save your shortcuts and logging preference.
 
 Extract the plugin ZIP. It contains `SystemButtonRemapper.prx` and `SystemButtonRemapper.ini` in `seplugins`. The source ZIP is for building the plugin yourself.
 
@@ -78,6 +80,8 @@ One settings file is enough. If you need the plugin on both drives, keep the sam
 - Check that the shortcut line has no `#` at the start. The plugin reads up to 16 shortcuts in a 4 KB plain text file. Save as UTF-8.
 - Keep the output button out of its own combination. Don't use duplicate combinations or put every button of one shortcut inside another. For example, choose either `L + R` or `L + R + UP`. Invalid settings disable the shortcuts until you fix the file and restart.
 - Leave `model=all` for any PSP. To limit an entire file to one model on a shared card, choose `1000`, `2000`, `3000`, `go` or `street` instead of `all`.
-- For troubleshooting with active shortcuts, set `logging=1` and restart. `SystemButtonRemapper.log` beside the INI shows startup and which presses the plugin sent. A game can still ignore the press. The log stops at 8 KB. Set `logging=0` and restart when done.
+- A button that stays pressed can block shortcuts that use it, even when it’s the button you want to send. Other shortcuts still work.
+- New installs use `logging=2` to record problems only. For more detail, set `logging=1`, restart, wait a few seconds and try the shortcut. Look for `SystemButtonRemapper.log` next to the INI. Use `logging=0` to turn logging off. Restart after changing this setting.
+- `still held SELECT` means the PSP kept reporting SELECT as pressed. `controller read failed` means the plugin couldn’t read the buttons. `sent SELECT` means it sent the press, though a game or menu can still ignore it. The log stops at 8 KB.
 
 To turn it off, disable `SystemButtonRemapper.prx` in your plugin list and restart.
