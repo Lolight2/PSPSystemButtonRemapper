@@ -35,14 +35,22 @@ You can hold HOME and tap Up or Down to change the volume. You can also use L + 
    ```
 
 3. Copy `SystemButtonRemapper.prx` and your edited `SystemButtonRemapper.ini` into `seplugins` on your Memory Stick or PSP Go internal storage.
-4. Enable `SystemButtonRemapper.prx` in your custom firmware’s plugin manager. Choose **VSH** for the home menu, **GAME** for PSP games and **POPS** for PS1 games. See the [ARK and PRO setup guide](GUIDE.md) for manual installation.
+4. **On ARK**, add or edit the remapper entry in `seplugins/PLUGINS.TXT`. This line enables shortcuts on the home menu, in PSP games and in PS1 games. For PSP Go internal storage, use `ef0:` instead of `ms0:`.
+
+   ```text
+   always, ms0:/seplugins/SystemButtonRemapper.prx, on
+   ```
+
+   **Shortcuts work on the home menu but not in games?** Change `vsh` to `always` in the existing remapper entry. `vsh` loads the plugin only on the home menu, even if your INI uses `[ALL]`.
+
+   **On PRO**, enable the plugin in **VSH** for the home menu, **GAME** for PSP games and **POPS** for PS1 games. See the [ARK and PRO setup guide](GUIDE.md) for manual installation.
 5. Restart your PSP, have fun!
 
 [See all supported buttons and shortcut examples](GUIDE.md)
 
 <p align="center"><img src="assets/compatibility.png" width="800" alt="Compatibility"></p>
 
-Designed for **PSP-1000, 2000, 3000, Go and Street** running 6.60 or 6.61 custom firmware. Earlier versions were tested on PSP Street and PSP-3000. RC5 has been tested in simulation only.
+Designed for **PSP-1000, 2000, 3000, Go and Street** running 6.60 or 6.61 custom firmware. Earlier versions were tested on PSP Street and PSP-3000. A PSP-2000 user reported that RC5 worked on ARK after changing `vsh` to `always`.
 
 On PSP Street, you can assign a shortcut to the missing music note button (`NOTE`). If you use ARK’s mute shortcut, avoid assigning both volume buttons together.
 
